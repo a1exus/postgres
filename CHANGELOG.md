@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `docker-compose.override.yaml` no longer ships a basic-auth hash for a known
+  password; it requires `PGADMIN_BASICAUTH_USERS` from `.env`.
 - `postgres` volume mounted at `/var/lib/postgresql` instead of
   `/var/lib/postgresql/data` — PostgreSQL 18 (now resolved by
   `postgres:latest`) refuses to start when a volume is mounted at the old

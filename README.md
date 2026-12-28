@@ -18,13 +18,14 @@ Without Traefik, pass `-f docker-compose.yaml`.
 
 ```bash
 cp .env.example .env
+# set PGADMIN_BASICAUTH_USERS in .env (see the comment there)
 docker compose up -d
 ```
 
 Then either:
 
 - `docker compose exec postgres psql -U postgres` for a psql shell, or
-- adjust `docker-compose.override.yaml` (hostname, basic-auth hash) to
+- adjust `docker-compose.override.yaml` (hostname) to
   reach pgAdmin externally via Traefik.
 
 ## Defaults
@@ -41,6 +42,12 @@ PGADMIN_DEFAULT_PASSWORD=pgadmin
 
 # External Traefik network joined by docker-compose.override.yaml.
 # TRAEFIK_NETWORK=traefik_traefik
+
+# Basic auth in front of pgAdmin, required by docker-compose.override.yaml.
+# The value below is a placeholder that no password matches. Generate your own:
+#   docker run --rm -it httpd:2.4-alpine htpasswd -nB -C 12 admin
+# Keep the single quotes so the `$` characters in the hash stay literal.
+PGADMIN_BASICAUTH_USERS='admin:replace-with-htpasswd-hash'
 ```
 
 If you change `POSTGRES_USER` or `POSTGRES_DB`, also update
@@ -51,7 +58,7 @@ those values.
 
 | Action | Command |
 | --- | --- |
-| First-time setup | `cp .env.example .env && docker compose up -d` |
+| First-time setup | `cp .env.example .env`, set `PGADMIN_BASICAUTH_USERS`, then `docker compose up -d` |
 | Start | `docker compose up -d` |
 | Stop (keep data) | `docker compose down` |
 | Stop + wipe data | `docker compose down -v` |

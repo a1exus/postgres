@@ -188,6 +188,12 @@ PGADMIN_DEFAULT_PASSWORD=pgadmin
 
 # External Traefik network joined by docker-compose.override.yaml.
 # TRAEFIK_NETWORK=traefik_traefik
+
+# Basic auth in front of pgAdmin, required by docker-compose.override.yaml.
+# The value below is a placeholder that no password matches. Generate your own:
+#   docker run --rm -it httpd:2.4-alpine htpasswd -nB -C 12 admin
+# Keep the single quotes so the `$` characters in the hash stay literal.
+PGADMIN_BASICAUTH_USERS='admin:replace-with-htpasswd-hash'
 ```
 
 These are deliberate, well-known dev defaults — listed in `.secrets.baseline`
@@ -255,10 +261,10 @@ services:
       - "traefik.http.routers.pgadmin.tls=true"
       - "traefik.http.routers.pgadmin.tls.certresolver=letsencrypt"
       - "traefik.http.services.pgadmin.loadbalancer.server.port=80"
-      # Belt-and-braces auth in front of pgAdmin. Generate the hash with:
-      #   htpasswd -nbB admin 'your-password' | sed -e 's/\$/\$\$/g'
+      # Belt-and-braces auth in front of pgAdmin. The user:hash pair comes
+      # from PGADMIN_BASICAUTH_USERS in .env; see .env.example.
       - "traefik.http.routers.pgadmin.middlewares=pgadmin-auth@docker"
-      - "traefik.http.middlewares.pgadmin-auth.basicauth.users=admin:$$2y$$05$$REPLACE_WITH_HASH"
+      - "traefik.http.middlewares.pgadmin-auth.basicauth.users=${PGADMIN_BASICAUTH_USERS:?set PGADMIN_BASICAUTH_USERS in .env}"
       # Alternative / additional: IP allowlist (uncomment to use)
       # - "traefik.http.middlewares.pgadmin-ipallow.ipallowlist.sourcerange=10.0.0.0/8,192.168.0.0/16"
       # - "traefik.http.routers.pgadmin.middlewares=pgadmin-ipallow@docker,pgadmin-auth@docker"
@@ -303,7 +309,7 @@ services:
 
 | Action | Command |
 | --- | --- |
-| First-time setup | `cp .env.example .env && docker compose up -d` |
+| First-time setup | `cp .env.example .env`, set `PGADMIN_BASICAUTH_USERS`, then `docker compose up -d` |
 | Start | `docker compose up -d` |
 | Stop (keep data) | `docker compose down` |
 | Stop + wipe data | `docker compose down -v` |

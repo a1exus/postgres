@@ -33,10 +33,10 @@ services:
       - "traefik.http.routers.pgadmin.tls=true"
       - "traefik.http.routers.pgadmin.tls.certresolver=letsencrypt"
       - "traefik.http.services.pgadmin.loadbalancer.server.port=80"
-      # Belt-and-braces auth in front of pgAdmin. Generate the hash with:
-      #   htpasswd -nbB admin 'your-password' | sed -e 's/\$/\$\$/g'
+      # Belt-and-braces auth in front of pgAdmin. The user:hash pair comes
+      # from PGADMIN_BASICAUTH_USERS in .env; see .env.example.
       - "traefik.http.routers.pgadmin.middlewares=pgadmin-auth@docker"
-      - "traefik.http.middlewares.pgadmin-auth.basicauth.users=admin:$$2y$$05$$9RPUUfcZqbsZAtVrDTl9r.vB26hTHat4quyxN7O.rniWxO09KPhFi"
+      - "traefik.http.middlewares.pgadmin-auth.basicauth.users=${PGADMIN_BASICAUTH_USERS:?set PGADMIN_BASICAUTH_USERS in .env}"
       # Alternative / additional: IP allowlist (uncomment to use)
       # - "traefik.http.middlewares.pgadmin-ipallow.ipallowlist.sourcerange=10.0.0.0/8,192.168.0.0/16"
       # - "traefik.http.routers.pgadmin.middlewares=pgadmin-ipallow@docker,pgadmin-auth@docker"
