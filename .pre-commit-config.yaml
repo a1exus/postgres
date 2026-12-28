@@ -1,0 +1,38 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-yaml
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: check-merge-conflict
+      - id: check-added-large-files
+      - id: detect-private-key
+
+  - repo: https://github.com/adrienverge/yamllint
+    rev: v1.35.1
+    hooks:
+      - id: yamllint
+        args: [-c=.yamllint.yaml]
+
+  - repo: https://github.com/Yelp/detect-secrets
+    rev: v1.5.0
+    hooks:
+      - id: detect-secrets
+        args: ["--baseline", ".secrets.baseline"]
+
+  - repo: local
+    hooks:
+      - id: compose-config
+        name: validate base docker-compose.yaml
+        entry: docker compose --env-file .env.example -f docker-compose.yaml config -q
+        language: system
+        pass_filenames: false
+        files: ^(docker-compose\.yaml|\.env\.example)$
+
+      - id: compose-config-override
+        name: validate compose with override
+        entry: bash -c 'docker compose --env-file .env.example -f docker-compose.yaml -f docker-compose.override.yaml config -q'
+        language: system
+        pass_filenames: false
+        files: ^(docker-compose\.yaml|docker-compose\.override\.yaml|\.env\.example)$
