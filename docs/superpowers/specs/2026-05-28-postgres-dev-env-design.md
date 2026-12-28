@@ -22,7 +22,7 @@ fronting via Traefik).
 Two services on a project-private Docker bridge network:
 
 ```
-┌──────────────── postgres-dev_internal (bridge) ────────────────┐
+┌────────────────── postgres_postgres (bridge) ──────────────────┐
 │                                                                │
 │  ┌───────────────┐                ┌──────────────────────────┐ │
 │  │  postgres     │ ◄── 5432 ───── │  pgadmin                 │ │
@@ -38,11 +38,11 @@ Two services on a project-private Docker bridge network:
                                             │  with HTTP routing labels)
 ```
 
-The base `compose.yaml` declares only `expose:` — no host port bindings.
+The base `docker-compose.yaml` declares only `expose:` — no host port bindings.
 Out of the box services are reachable only inside the project network and
 via `docker compose exec`. External access (host port, Traefik) lives in
-the user-local `compose.override.yaml`, which Docker Compose auto-merges
-when present.
+the committed `docker-compose.override.yaml`, which Docker Compose auto-merges.
+Pass `-f docker-compose.yaml` to run the base stack alone.
 
 ### Why this shape
 
@@ -52,7 +52,7 @@ when present.
 - **No host ports in the base** prevents collisions on machines already
   running postgres on 5432 and forces a deliberate choice about how the
   service is exposed.
-- **Own named network** (`postgres-dev_internal`) gives the project a
+- **Own named network** (`postgres_postgres`) gives the project a
   predictable, addressable network for the override to extend (joining a
   second `traefik` network) without confusing Compose's network resolution.
 
@@ -60,28 +60,28 @@ when present.
 
 ```
 postgres/
-├── compose.yaml                    # canonical service definitions
-├── compose.override.yaml.example   # Traefik integration template
-├── .env.example                    # env var template
-├── .gitignore                      # ignores .env + compose.override.yaml{,.yml}
-├── .pre-commit-config.yaml         # hook definitions
-├── .yamllint.yaml                  # yamllint config
-├── .editorconfig                   # editor consistency
-├── .gitattributes                  # LF line endings
-├── .secrets.baseline               # detect-secrets allowlist for .env.example
+├── docker-compose.yaml                    # canonical service definitions
+├── docker-compose.override.yaml           # Traefik integration (auto-merged)
+├── .env.example                           # env var template
+├── .gitignore                             # ignores .env
+├── .pre-commit-config.yaml                # hook definitions
+├── .yamllint.yaml                         # yamllint config
+├── .editorconfig                          # editor consistency
+├── .gitattributes                         # LF line endings
+├── .secrets.baseline                      # detect-secrets allowlist for .env.example
 ├── pgadmin/
-│   └── servers.json                # pre-seeds pgAdmin connection
+│   └── servers.json                       # pre-seeds pgAdmin connection
 ├── scripts/
-│   └── smoke.sh                    # end-to-end smoke test
-├── README.md                       # usage, defaults, troubleshooting
-├── LICENSE                         # existing (MIT)
+│   └── smoke.sh                           # end-to-end smoke test
+├── README.md                              # usage, defaults, troubleshooting
+├── LICENSE                                # existing (MIT)
 └── docs/superpowers/specs/
     └── 2026-05-28-postgres-dev-env-design.md   # this file
 ```
 
 ## Components
 
-### `compose.yaml`
+### `docker-compose.yaml`
 
 ```yaml
 name: postgres-dev
@@ -97,7 +97,7 @@ services:
     expose:
       - "5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql
     shm_size: 256mb
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
@@ -119,7 +119,7 @@ services:
       PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL}
       PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD}
       PGADMIN_CONFIG_SERVER_MODE: "False"
-      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"  # pragma: allowlist secret
     expose:
       - "80"
     volumes:
@@ -136,7 +136,7 @@ services:
 
 networks:
   internal:
-    name: postgres-dev_internal
+    name: postgres_postgres
     driver: bridge
 
 volumes:
@@ -152,6 +152,13 @@ volumes:
   Trade-off: services can't be scaled. Acceptable for a single-instance dev env.
 - `shm_size: 256mb` — postgres uses `/dev/shm` for parallel workers; Docker's
   default 64MB triggers warnings under any non-trivial load.
+- Volume mounted at `/var/lib/postgresql` (not `.../data`) — PostgreSQL 18
+  changed `PGDATA` to a major-version-specific subdirectory
+  (`/var/lib/postgresql/18/docker`) and its entrypoint refuses to start if
+  it finds a mount at the old `.../data` path, even empty, treating it as
+  an unmanaged-upgrade hazard (docker-library/postgres#1259). Mounting the
+  parent directory lets the entrypoint manage the version subdirectory
+  itself and keeps `postgres:latest` un-pinned across major versions.
 - `pg_isready` healthcheck with `start_period: 10s` so `depends_on: condition:
   service_healthy` for pgAdmin actually waits for an accepting DB.
 - `$${VAR}` in the healthcheck — escaped so Compose doesn't interpolate at
@@ -177,7 +184,10 @@ POSTGRES_PASSWORD=postgres
 POSTGRES_DB=postgres
 
 PGADMIN_DEFAULT_EMAIL=admin@local.dev
-PGADMIN_DEFAULT_PASSWORD=admin
+PGADMIN_DEFAULT_PASSWORD=pgadmin
+
+# External Traefik network joined by docker-compose.override.yaml.
+# TRAEFIK_NETWORK=traefik_traefik
 ```
 
 These are deliberate, well-known dev defaults — listed in `.secrets.baseline`
@@ -207,10 +217,12 @@ If the user changes `POSTGRES_USER` or `POSTGRES_DB`, they must also update
 `Host` is the service name `postgres`, resolved by Docker DNS over the
 internal network. Port is the in-container 5432, not a host port.
 
-### `compose.override.yaml.example` (Traefik integration)
+### `docker-compose.override.yaml` (Traefik integration)
 
 ```yaml
-# Copy to compose.override.yaml (gitignored) and adjust hostnames/credentials.
+# Auto-merged over docker-compose.yaml by `docker compose`; adjust hostnames/credentials.
+# Requires an external Traefik network: $TRAEFIK_NETWORK from .env, default `traefik_traefik`.
+# Use `-f docker-compose.yaml` to run without it.
 # Joins services to an existing Traefik proxy network and registers HTTP
 # routes. Assumes Traefik static config provides:
 #   * websecure entrypoint on :443 with TLS enabled
@@ -220,7 +232,7 @@ internal network. Port is the in-container 5432, not a host port.
 networks:
   traefik:
     external: true
-    name: traefik           # rename if your Traefik network is called something else
+    name: ${TRAEFIK_NETWORK:-traefik_traefik}  # set TRAEFIK_NETWORK in .env to change
   # Optional hardening: cut the backend off from the public internet.
   # internal:
   #   internal: true
@@ -231,14 +243,14 @@ services:
       # In multi-user / public-exposure mode, force pgAdmin's own login.
       # Overrides the base file's SERVER_MODE=False.
       PGADMIN_CONFIG_SERVER_MODE: "True"
-      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "True"
+      PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "True"  # pragma: allowlist secret
     networks:
       - internal
       - traefik
     labels:
       - "traefik.enable=true"
-      - "traefik.docker.network=traefik"
-      - "traefik.http.routers.pgadmin.rule=Host(`pgadmin.example.com`)"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-traefik_traefik}"
+      - "traefik.http.routers.pgadmin.rule=HostRegexp(`^pgadmin\\..+$$`)"
       - "traefik.http.routers.pgadmin.entrypoints=websecure"
       - "traefik.http.routers.pgadmin.tls=true"
       - "traefik.http.routers.pgadmin.tls.certresolver=letsencrypt"
@@ -259,7 +271,7 @@ services:
   #     - traefik
   #   labels:
   #     - "traefik.enable=true"
-  #     - "traefik.docker.network=traefik"
+  #     - "traefik.docker.network=${TRAEFIK_NETWORK:-traefik_traefik}"
   #     - "traefik.tcp.routers.postgres.rule=HostSNI(`*`)"
   #     - "traefik.tcp.routers.postgres.entrypoints=postgres"
   #     - "traefik.tcp.routers.postgres.tls=false"
@@ -285,11 +297,7 @@ services:
 
 ```
 .env
-compose.override.yaml
-compose.override.yml
 ```
-
-Both `.yaml` and `.yml` covered because Docker Compose accepts either.
 
 ## Operations
 
@@ -312,7 +320,7 @@ Both `.yaml` and `.yml` covered because Docker Compose accepts either.
 | --- | --- |
 | Inside the compose network | `postgres:5432`, `pgadmin:80` (service-DNS names) |
 | Host shell | `docker compose exec postgres psql ...` |
-| External (HTTPS) | only when override applied: `https://pgadmin.example.com` |
+| External (HTTPS) | only when override applied: `https://pgadmin.<your-domain>` (any `pgadmin.*` host) |
 
 The host has no published port to postgres by default. That is intentional.
 
@@ -322,8 +330,8 @@ The host has no published port to postgres by default. That is intentional.
   postgres `(healthy)`. If you changed `POSTGRES_USER` or `POSTGRES_DB` in
   `.env`, update `pgadmin/servers.json` to match.
 - **pgAdmin via Traefik: 404 / no route** — check the container is on the
-  `traefik` network (`docker network inspect traefik`); verify
-  `traefik.docker.network` label matches your network's actual name.
+  Traefik network (`docker network inspect traefik_traefik`); set
+  `TRAEFIK_NETWORK` in `.env` if yours has a different name.
 - **First pgAdmin start is slow** — pgadmin4 takes 20–40s to initialize. The
   healthcheck-gated `depends_on` is on postgres, not pgAdmin itself.
 - **`detect-secrets` flags my `.env`** — `.env` is gitignored; if you copied
@@ -363,18 +371,18 @@ repos:
   - repo: local
     hooks:
       - id: compose-config
-        name: validate base compose.yaml
-        entry: docker compose --env-file .env.example config -q
+        name: validate base docker-compose.yaml
+        entry: docker compose --env-file .env.example -f docker-compose.yaml config -q
         language: system
         pass_filenames: false
-        files: ^(compose\.yaml|\.env\.example)$
+        files: ^(docker-compose\.yaml|\.env\.example)$
 
       - id: compose-config-override
-        name: validate compose with override example
-        entry: bash -c 'docker compose --env-file .env.example -f compose.yaml -f compose.override.yaml.example config -q'
+        name: validate compose with override
+        entry: bash -c 'docker compose --env-file .env.example -f docker-compose.yaml -f docker-compose.override.yaml config -q'
         language: system
         pass_filenames: false
-        files: ^(compose\.yaml|compose\.override\.yaml\.example|\.env\.example)$
+        files: ^(docker-compose\.yaml|docker-compose\.override\.yaml|\.env\.example)$
 ```
 
 The two `compose-config` hooks validate base alone and base+override merged,
@@ -439,9 +447,12 @@ set -euo pipefail
 
 ENV_FILE="${ENV_FILE:-.env.example}"
 
-echo "==> docker compose config (base + override.example)"
+# Base stack only: the override needs an external Traefik network.
+export COMPOSE_FILE=docker-compose.yaml
+
+echo "==> docker compose config (base, base + override)"
 docker compose --env-file "$ENV_FILE" config -q
-docker compose --env-file "$ENV_FILE" -f compose.yaml -f compose.override.yaml.example config -q
+docker compose --env-file "$ENV_FILE" -f docker-compose.yaml -f docker-compose.override.yaml config -q
 
 echo "==> docker compose up -d"
 docker compose --env-file "$ENV_FILE" up -d
@@ -458,12 +469,20 @@ echo "==> psql SELECT version()"
 docker compose exec -T postgres psql -U postgres -c "SELECT version();" >/dev/null
 
 echo "==> pgadmin ping"
-docker compose exec -T pgadmin curl -fsS http://localhost:80/misc/ping >/dev/null
+for i in {1..40}; do
+  docker compose exec -T pgadmin wget -qO- http://localhost:80/misc/ping >/dev/null 2>&1 && break
+  sleep 1
+done
+docker compose exec -T pgadmin wget -qO- http://localhost:80/misc/ping >/dev/null
 
 echo "==> OK"
 ```
 
-Idempotent, deterministic, exits non-zero on any failure.
+Idempotent, deterministic, exits non-zero on any failure. Uses `wget`
+(not `curl`) for the pgAdmin ping check — the Alpine-based `dpage/pgadmin4`
+image ships `wget`, not `curl`. The ping is retried for up to 40s since
+pgAdmin has no healthcheck of its own and takes 20-40s to start listening
+after its container reports "Started".
 
 ### Developer setup line (README)
 
